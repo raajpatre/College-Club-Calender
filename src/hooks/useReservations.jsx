@@ -1,7 +1,21 @@
 import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabaseClient'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format, startOfMonth, endOfMonth, getDay, parseISO } from 'date-fns'
 import { useAuth } from './useAuth'
+
+// Day-of-week restrictions: 0=Sun,1=Mon,...,6=Sat
+// Mon(1) & Wed(3) = Tech only | Tue(2) & Thu(4) = Non-Tech only | Fri(5),Sat(6),Sun(0) = open
+const DAY_RESTRICTIONS = {
+    1: 'Tech',     // Monday
+    3: 'Tech',     // Wednesday
+    2: 'Non-Tech', // Tuesday
+    4: 'Non-Tech', // Thursday
+}
+
+export function getDayRestriction(dateStr) {
+    const dow = getDay(parseISO(dateStr)) // 0=Sun … 6=Sat
+    return DAY_RESTRICTIONS[dow] || null   // null = open to all
+}
 
 export function useReservations(currentDate) {
     const { club } = useAuth()
@@ -78,12 +92,40 @@ export function useReservations(currentDate) {
     // ── Reservation CRUD ─────────────────────────────────────────
     const reserveDay = async (date, payload) => {
         if (!club) throw new Error('No club found')
-        const today = format(new Date(), 'yyyy-MM-dd')
-        const { count, error: countErr } = await supabase
-            .from('reservations').select('id', { count: 'exact', head: true })
-            .eq('club_id', club.id).gte('reserved_date', today)
-        if (countErr) throw countErr
-        if (count >= 2) throw new Error(
+
+        // ── Day-of-week restriction ──
+        const restriction = getDayRestriction(date)
+        if (restriction && club.tech_tag !== restriction) {
+            const dayName = format(parseISO(date), 'EEEE')
+            throw new Error(
+                `${dayName}s are reserved for ${restriction} clubs only. ` +
+                `Your club is tagged as "${club.tech_tag || 'Unknown'}".`
+            )
+        }
+
+        const todayStr = format(new Date(), 'yyyy-MM-dd')
+        const nowTimeStr = format(new Date(), 'HH:mm:ss')
+
+        const { data: upcomingCandidates, error: upcomingErr } = await supabase
+            .from('reservations')
+            .select('id, reserved_date, end_time')
+            .eq('club_id', club.id)
+            .gte('reserved_date', todayStr)
+
+        if (upcomingErr) throw upcomingErr
+
+        const upcomingCount = (upcomingCandidates || []).filter(r => {
+            if (!r?.reserved_date) return false
+            if (r.reserved_date > todayStr) return true
+            if (r.reserved_date < todayStr) return false
+
+            // Same-day: only count it as upcoming if it hasn't ended yet.
+            const end = (r.end_time || '').slice(0, 8) // "HH:mm:ss"
+            if (!end) return true
+            return end > nowTimeStr
+        }).length
+
+        if (upcomingCount >= 2) throw new Error(
             'Reservation limit reached. You can hold at most 2 upcoming events at a time. ' +
             'Wait for an existing event to pass or release one before booking again.'
         )
@@ -91,6 +133,8 @@ export function useReservations(currentDate) {
             club_id: club.id, reserved_date: date,
             event_title: payload.title, start_time: payload.startTime,
             end_time: payload.endTime, description: payload.description,
+            event_mode: payload.eventMode || 'offline',
+            meet_link: payload.meetLink || null,
         })
         if (error) throw error
         await fetchReservations()
@@ -103,10 +147,22 @@ export function useReservations(currentDate) {
     }
 
     const rescheduleDay = async (reservationId, newDate, payload) => {
+        // ── Day-of-week restriction for reschedule ──
+        const restriction = getDayRestriction(newDate)
+        if (restriction && club?.tech_tag !== restriction) {
+            const dayName = format(parseISO(newDate), 'EEEE')
+            throw new Error(
+                `${dayName}s are reserved for ${restriction} clubs only. ` +
+                `Your club is tagged as "${club?.tech_tag || 'Unknown'}".`
+            )
+        }
+
         const { error } = await supabase.from('reservations').update({
             reserved_date: newDate, event_title: payload.title,
             start_time: payload.startTime, end_time: payload.endTime,
             description: payload.description,
+            event_mode: payload.eventMode || 'offline',
+            meet_link: payload.meetLink || null,
         }).eq('id', reservationId)
         if (error) throw error
         await fetchReservations()

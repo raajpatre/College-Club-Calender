@@ -92,6 +92,52 @@ export default function EventPopover({ reservation, anchorRect, onClose, onRelea
                             {reservation.start_time?.slice(0, 5)} – {reservation.end_time?.slice(0, 5)}
                         </span>
                     </div>
+                    {/* Event Mode badge */}
+                    <div className="popover-row">
+                        <span className="icon">{reservation.event_mode === 'online' ? '🖥️' : '🏫'}</span>
+                        <span style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: 4,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.04em',
+                            background: reservation.event_mode === 'online' ? 'rgba(72,219,251,0.1)' : 'rgba(255,159,67,0.1)',
+                            color: reservation.event_mode === 'online' ? '#48DBFB' : '#FF9F43',
+                            border: `1px solid ${reservation.event_mode === 'online' ? 'rgba(72,219,251,0.3)' : 'rgba(255,159,67,0.3)'}`,
+                        }}>
+                            {reservation.event_mode === 'online' ? 'Online' : 'Offline'}
+                        </span>
+                    </div>
+                    {/* Meet link */}
+                    {reservation.event_mode === 'online' && reservation.meet_link && (
+                        <div className="popover-row">
+                            <span className="icon">🔗</span>
+                            <a
+                                href={reservation.meet_link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style={{
+                                    color: 'var(--brand-blue)',
+                                    fontSize: '0.8rem',
+                                    fontWeight: 600,
+                                    textDecoration: 'none',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    padding: '4px 10px',
+                                    borderRadius: 6,
+                                    background: 'rgba(66,133,244,0.08)',
+                                    border: '1px solid rgba(66,133,244,0.2)',
+                                    transition: 'all 0.15s',
+                                }}
+                                onMouseEnter={e => e.currentTarget.style.background = 'rgba(66,133,244,0.15)'}
+                                onMouseLeave={e => e.currentTarget.style.background = 'rgba(66,133,244,0.08)'}
+                            >
+                                Join Meeting ↗
+                            </a>
+                        </div>
+                    )}
                     {reservation.description && (
                         <div className="popover-row">
                             <span className="icon">📝</span>

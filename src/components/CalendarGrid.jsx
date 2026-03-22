@@ -11,6 +11,10 @@ import ReserveModal from './ReserveModal'
 import { CATEGORY_CONFIG } from './TopBar'
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const DAY_RESTRICTION_MAP = {
+    'Mon': 'Tech', 'Tue': 'Non-Tech', 'Wed': 'Tech', 'Thu': 'Non-Tech',
+    'Fri': null, 'Sat': null, 'Sun': null,
+}
 
 function getCategoryColor(category) {
     return CATEGORY_CONFIG[category]?.color || 'var(--text-muted)'
@@ -138,9 +142,26 @@ export default function CalendarGrid({ currentDate, setCurrentDate, readOnly = f
                 }}
             >
                 {/* Day labels */}
-                {DAY_LABELS.map(d => (
-                    <div key={d} className="day-label">{d}</div>
-                ))}
+                {DAY_LABELS.map(d => {
+                    const restriction = DAY_RESTRICTION_MAP[d]
+                    const isRestricted = restriction && club?.tech_tag !== restriction
+                    return (
+                        <div key={d} className="day-label" style={{ opacity: isRestricted ? 0.45 : 1 }}>
+                            {d}
+                            {restriction && (
+                                <span style={{
+                                    display: 'block',
+                                    fontSize: '0.5rem',
+                                    fontWeight: 700,
+                                    color: restriction === 'Tech' ? '#48DBFB' : '#FF9F43',
+                                    lineHeight: 1,
+                                    marginTop: 1,
+                                    opacity: isRestricted ? 0.4 : 0.7,
+                                }}>{restriction}</span>
+                            )}
+                        </div>
+                    )
+                })}
 
                 {/* Empty cells for offset */}
                 {Array.from({ length: startOffset }).map((_, i) => (
@@ -178,7 +199,6 @@ export default function CalendarGrid({ currentDate, setCurrentDate, readOnly = f
                                 visible: { opacity: 1, scale: 1, transition: { type: 'spring', stiffness: 300, damping: 25 } }
                             }}
                             whileHover={!isPast ? { scale: 1.02 } : {}}
-                            style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-start' }}
                         >
                             <span className="day-number" style={{ alignSelf: 'center', marginBottom: '2px' }}>{format(day, 'd')}</span>
 

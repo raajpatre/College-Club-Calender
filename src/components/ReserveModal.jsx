@@ -5,6 +5,7 @@ import {
     eachDayOfInterval, getDay, isBefore, isToday, startOfDay, parseISO
 } from 'date-fns'
 import { useAuth } from '../hooks/useAuth'
+import { getDayRestriction } from '../hooks/useReservations'
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -13,7 +14,7 @@ export default function ReserveModal({
     isReschedule,
     existingReservation,
     reservedDates,
-    allReservations = [], // Ensure it defaults to array
+    allReservations = [],
     onClose,
     onSubmit,
     currentDate,
@@ -28,44 +29,53 @@ export default function ReserveModal({
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
 
+    // Online/Offline state
+    const [eventMode, setEventMode] = useState(existingReservation?.event_mode || 'offline')
+    const [meetLink, setMeetLink] = useState(existingReservation?.meet_link || '')
+
     const today = startOfDay(new Date())
     const firstDay = startOfMonth(pickerMonth)
     const lastDay = endOfMonth(pickerMonth)
     const days = eachDayOfInterval({ start: firstDay, end: lastDay })
     const startOffset = (getDay(firstDay) + 6) % 7
 
-    // We no longer completely block dates that have reservations, 
-    // unless maybe we want to block them if they have 24 hours of events, 
-    // but for simplicity we allow selection and validate times on submit.
-    // We will still block `initialDate` if rescheduling to force a new date if needed,
-    // though the user might want to just change the time.
-    // For now, let's just make `blockedDates` empty to allow same-day selection.
     const blockedDates = new Set()
+
+    // Check if a date is restricted for the current club's tech_tag
+    const isDayRestricted = (dateStr) => {
+        const restriction = getDayRestriction(dateStr)
+        if (!restriction) return false // Open day
+        return club?.tech_tag !== restriction
+    }
 
     const handleSubmit = async (e) => {
         e.preventDefault()
         setError('')
         if (!selectedDate) { setError('Please select a date.'); return }
 
-        // If it's a reschedule, they must change either the date or the time.
-        // If they change nothing, it's not useful, but we let the backend handle generic updates 
-        // or check overlap below.
-
         if (endTime <= startTime) { setError('End time must be after start time.'); return }
+
+        // Day restriction check
+        if (isDayRestricted(selectedDate)) {
+            const restriction = getDayRestriction(selectedDate)
+            const dayName = format(parseISO(selectedDate), 'EEEE')
+            setError(`${dayName}s are reserved for ${restriction} clubs only.`)
+            return
+        }
+
+        // Meet link validation for online events
+        if (eventMode === 'online' && meetLink && !meetLink.match(/^https?:\/\//)) {
+            setError('Please enter a valid URL starting with https://')
+            return
+        }
 
         // Local overlap check
         const dayReservations = allReservations.filter(r => r.reserved_date === selectedDate)
         const hasOverlap = dayReservations.some(r => {
-            // If rescheduling, ignore the current reservation we are editing
             if (isReschedule && r.id === existingReservation?.id) return false;
-
-            // Tech vs Non-Tech Advanced Overlap Logic
-            // If the tags match EXACTLY, they are allowed to overlap! (Tech overlapping with Tech, etc.)
-            // If they are different, or missing, we fall through to the time check over below.
             if (r.clubs?.tech_tag && club?.tech_tag && r.clubs.tech_tag === club.tech_tag) {
                 return false;
             }
-
             return (
                 (startTime >= r.start_time && startTime < r.end_time) ||
                 (endTime > r.start_time && endTime <= r.end_time) ||
@@ -80,11 +90,26 @@ export default function ReserveModal({
 
         setLoading(true)
         try {
-            await onSubmit({ date: selectedDate, title, startTime, endTime, description })
+            await onSubmit({
+                date: selectedDate, title, startTime, endTime, description,
+                eventMode,
+                meetLink: eventMode === 'online' ? meetLink : null,
+            })
         } catch (err) {
             setError(err.message || 'Something went wrong.')
             setLoading(false)
         }
+    }
+
+    // Day restriction labels for column headers
+    const DAY_RESTRICTION_LABELS = {
+        'Mon': 'Tech',
+        'Tue': 'Non-Tech',
+        'Wed': 'Tech',
+        'Thu': 'Non-Tech',
+        'Fri': null,
+        'Sat': null,
+        'Sun': null,
     }
 
     return (
@@ -122,31 +147,62 @@ export default function ReserveModal({
                         </div>
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 3 }}>
-                            {DAYS.map(d => (
-                                <div key={d} style={{ textAlign: 'center', fontSize: '0.65rem', fontWeight: 600, color: 'var(--text-subtle)', padding: '4px 0', textTransform: 'uppercase' }}>{d}</div>
-                            ))}
+                            {DAYS.map(d => {
+                                const restriction = DAY_RESTRICTION_LABELS[d]
+                                const isRestricted = restriction && club?.tech_tag !== restriction
+                                return (
+                                    <div key={d} style={{
+                                        textAlign: 'center', fontSize: '0.65rem', fontWeight: 600,
+                                        color: isRestricted ? 'var(--text-subtle)' : 'var(--text-muted)',
+                                        padding: '4px 0', textTransform: 'uppercase',
+                                        opacity: isRestricted ? 0.5 : 1,
+                                    }}>
+                                        {d}
+                                        {restriction && (
+                                            <div style={{
+                                                fontSize: '0.5rem',
+                                                fontWeight: 700,
+                                                color: restriction === 'Tech' ? '#48DBFB' : '#FF9F43',
+                                                opacity: isRestricted ? 0.4 : 0.8,
+                                                lineHeight: 1,
+                                                marginTop: 1,
+                                            }}>
+                                                {restriction}
+                                            </div>
+                                        )}
+                                    </div>
+                                )
+                            })}
                             {Array.from({ length: startOffset }).map((_, i) => <div key={`e${i}`} />)}
                             {days.map(day => {
                                 const ds = format(day, 'yyyy-MM-dd')
                                 const isPast = isBefore(startOfDay(day), today)
                                 const isBlocked = blockedDates.has(ds)
+                                const isRestricted = isDayRestricted(ds)
                                 const isSelected = ds === selectedDate
                                 const isOriginal = isReschedule && ds === initialDate
+                                const disabled = isPast || isBlocked || isRestricted
 
                                 let bg = 'transparent'; let color = 'var(--text-primary)'; let border = '1.5px solid transparent'
                                 let cursor = 'pointer'; let opacity = 1
 
-                                if (isPast || isBlocked) { opacity = 0.35; cursor = 'not-allowed' }
-                                if (isSelected) { bg = 'var(--brand-blue)'; color = '#fff'; border = '1.5px solid var(--brand-blue)' }
+                                if (disabled) { opacity = 0.3; cursor = 'not-allowed' }
+                                if (isSelected && !disabled) { bg = 'var(--brand-blue)'; color = '#fff'; border = '1.5px solid var(--brand-blue)' }
                                 else if (isOriginal) { border = '1.5px dashed var(--status-locked)'; color = 'var(--status-locked)' }
                                 else if (isToday(day)) { border = '1.5px solid var(--brand-blue)'; color = 'var(--brand-blue)' }
+
+                                // Strikethrough pattern for restricted days
+                                if (isRestricted && !isPast) {
+                                    bg = 'repeating-linear-gradient(135deg, transparent, transparent 3px, rgba(255,255,255,0.03) 3px, rgba(255,255,255,0.03) 4px)'
+                                }
 
                                 return (
                                     <button
                                         key={ds}
                                         type="button"
-                                        disabled={isPast || (isBlocked && !isOriginal)}
-                                        onClick={() => !isPast && !isBlocked && setSelectedDate(ds)}
+                                        disabled={disabled}
+                                        onClick={() => !disabled && setSelectedDate(ds)}
+                                        title={isRestricted ? `${format(day, 'EEEE')}s are ${getDayRestriction(ds)}-only` : undefined}
                                         style={{
                                             background: bg, color, border, cursor, opacity,
                                             borderRadius: 6, padding: '6px 0',
@@ -197,6 +253,56 @@ export default function ReserveModal({
                                 rows={3}
                             />
                         </div>
+
+                        {/* Online / Offline toggle */}
+                        <div className="field">
+                            <label>Event Mode *</label>
+                            <div className="mode-toggle">
+                                <button
+                                    type="button"
+                                    className={`mode-toggle-btn ${eventMode === 'offline' ? 'active' : ''}`}
+                                    onClick={() => setEventMode('offline')}
+                                >
+                                    🏫 Offline
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`mode-toggle-btn ${eventMode === 'online' ? 'active' : ''}`}
+                                    onClick={() => setEventMode('online')}
+                                >
+                                    🖥️ Online
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Google Meet link (shown only for online) */}
+                        {eventMode === 'online' && (
+                            <motion.div
+                                className="field"
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.2 }}
+                            >
+                                <label>Meeting Link</label>
+                                <div style={{ position: 'relative' }}>
+                                    <input
+                                        type="url"
+                                        placeholder="https://meet.google.com/abc-defg-hij"
+                                        value={meetLink}
+                                        onChange={e => setMeetLink(e.target.value)}
+                                        style={{ paddingLeft: 36 }}
+                                    />
+                                    <span style={{
+                                        position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)',
+                                        fontSize: '1rem', pointerEvents: 'none',
+                                    }}>🔗</span>
+                                </div>
+                                <span style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: 4 }}>
+                                    Paste a Google Meet, Zoom, or any meeting link
+                                </span>
+                            </motion.div>
+                        )}
                     </div>
 
                     <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
